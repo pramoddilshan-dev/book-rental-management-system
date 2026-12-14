@@ -1,3 +1,4 @@
+const { Readable } = require('stream');
 const mongoose = require('mongoose');
 const { GridFSBucket } = require('mongodb');
 
@@ -23,4 +24,39 @@ const getGridFSBucket = () => {
   return bucket;
 };
 
-module.exports = { getGridFSBucket };
+/**
+ * Uploads an in-memory file buffer to MongoDB GridFS and returns file metadata.
+ * Uses `uploadStream.id` upon stream completion so it works across MongoDB driver versions.
+ * @param {Buffer} buffer
+ * @param {string} filename
+ * @param {string} contentType
+ * @returns {Promise<{ fileId: mongoose.Types.ObjectId, filename: string, contentType: string }>}
+ */
+const uploadBufferToGridFS = (buffer, filename, contentType = 'image/jpeg') => {
+  return new Promise((resolve, reject) => {
+    const gridFSBucket = getGridFSBucket();
+    const uniqueName = `${Date.now()}-${filename.replace(/\s+/g, '-')}`;
+
+    const uploadStream = gridFSBucket.openUploadStream(uniqueName, {
+      contentType,
+    });
+
+    const readableStream = Readable.from(buffer);
+
+    uploadStream.on('error', (error) => {
+      reject(error);
+    });
+
+    uploadStream.on('finish', () => {
+      resolve({
+        fileId: uploadStream.id,
+        filename: uniqueName,
+        contentType,
+      });
+    });
+
+    readableStream.pipe(uploadStream);
+  });
+};
+
+module.exports = { getGridFSBucket, uploadBufferToGridFS };
