@@ -3,6 +3,7 @@ const express = require('express');
 const cors = require('cors');
 const connectDB = require('./config/db');
 const { getGridFSBucket } = require('./config/gridfs');
+const authRoutes = require('./routes/authRoutes');
 
 const app = express();
 
@@ -24,6 +25,9 @@ app.get('/api/health', (req, res) => {
     res.status(500).json({ status: 'error', message: err.message });
   }
 });
+
+// API Routes
+app.use('/api/auth', authRoutes);
 
 // Centralized fallback handler for unmatched routes
 app.use((req, res) => {

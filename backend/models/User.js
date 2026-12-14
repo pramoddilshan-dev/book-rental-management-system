@@ -32,16 +32,16 @@ const userSchema = new mongoose.Schema(
 );
 
 /**
- * Hash plain-text password before saving or updating the password field.
+ * Hash plain-text password before saving when the password field is new or modified.
+ * Uses an async hook without a `next` callback per modern Mongoose conventions.
  */
-userSchema.pre('save', async function hashPassword(next) {
+userSchema.pre('save', async function hashPassword() {
   if (!this.isModified('password')) {
-    return next();
+    return;
   }
 
   const salt = await bcrypt.genSalt(10);
   this.password = await bcrypt.hash(this.password, salt);
-  next();
 });
 
 /**
