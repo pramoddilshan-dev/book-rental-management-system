@@ -1,6 +1,19 @@
 const nodemailer = require('nodemailer');
 
 /**
+ * Escapes special HTML characters before interpolating dynamic strings into HTML email templates.
+ * @param {string} value
+ * @returns {string}
+ */
+const escapeHtml = (value = '') =>
+  String(value)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+
+/**
  * Creates a reusable Nodemailer SMTP transporter using environment configuration.
  * Returns null if SMTP credentials are not yet configured.
  */
@@ -56,10 +69,10 @@ const sendRentalConfirmationEmail = async ({ user, order }) => {
     .map(
       (item) => `
         <tr>
-          <td style="padding: 8px; border: 1px solid #e5e7eb;">${item.title}</td>
-          <td style="padding: 8px; border: 1px solid #e5e7eb;">${item.format}</td>
-          <td style="padding: 8px; border: 1px solid #e5e7eb; text-align: center;">${item.quantity}</td>
-          <td style="padding: 8px; border: 1px solid #e5e7eb; text-align: right;">LKR ${(item.feePerBook * item.quantity).toFixed(2)}</td>
+          <td style="padding: 8px; border: 1px solid #e5e7eb;">${escapeHtml(item.title)}</td>
+          <td style="padding: 8px; border: 1px solid #e5e7eb;">${escapeHtml(item.format)}</td>
+          <td style="padding: 8px; border: 1px solid #e5e7eb; text-align: center;">${Number(item.quantity)}</td>
+          <td style="padding: 8px; border: 1px solid #e5e7eb; text-align: right;">LKR ${(Number(item.feePerBook) * Number(item.quantity)).toFixed(2)}</td>
         </tr>
       `
     )
@@ -68,12 +81,14 @@ const sendRentalConfirmationEmail = async ({ user, order }) => {
   const itemsText = order.items
     .map(
       (item) =>
-        `- ${item.title} (${item.format}) x ${item.quantity} = LKR ${(item.feePerBook * item.quantity).toFixed(2)}`
+        `- ${item.title} (${item.format}) x ${item.quantity} = LKR ${(Number(item.feePerBook) * Number(item.quantity)).toFixed(2)}`
     )
     .join('\n');
 
   const rentalDateStr = formatDate(order.orderDate);
   const dueDateStr = formatDate(order.dueDate);
+  const safeName = escapeHtml(user.name);
+  const safeOrderCode = escapeHtml(order.orderCode);
 
   const mailOptions = {
     from: process.env.FROM_EMAIL || process.env.SMTP_USER,
@@ -97,10 +112,10 @@ const sendRentalConfirmationEmail = async ({ user, order }) => {
     html: `
       <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; color: #1f2937;">
         <h2>Book Rental Confirmation</h2>
-        <p>Hello <strong>${user.name}</strong>,</p>
+        <p>Hello <strong>${safeName}</strong>,</p>
         <p>Your rental order has been confirmed. Here is your summary:</p>
         <ul>
-          <li><strong>Order ID:</strong> ${order.orderCode}</li>
+          <li><strong>Order ID:</strong> ${safeOrderCode}</li>
           <li><strong>Rental Date:</strong> ${rentalDateStr}</li>
           <li><strong>Due Date:</strong> ${dueDateStr}</li>
         </ul>

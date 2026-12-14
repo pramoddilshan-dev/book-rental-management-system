@@ -16,12 +16,26 @@ const generateOrderCode = () => {
 };
 
 /**
- * @desc    Perform mock checkout, persist rental order, decrement book stock,
+ * Restores any stock decremented earlier in a failed checkout attempt.
+ * @param {Array<{ bookId: mongoose.Types.ObjectId, quantity: number }>} decrementedItems
+ */
+const rollbackStock = async (decrementedItems) => {
+  for (const item of decrementedItems) {
+    await Book.findByIdAndUpdate(item.bookId, {
+      $inc: { availableCopies: item.quantity },
+    });
+  }
+};
+
+/**
+ * @desc    Perform mock checkout with atomic stock updates, persist rental order,
  *          clear cart, and send confirmation email via Nodemailer
  * @route   POST /api/orders/checkout
  * @access  Private
  */
 const checkoutOrder = async (req, res) => {
+  const decrementedItems = [];
+
   try {
     const cart = await Cart.findOne({ user: req.user._id });
 
@@ -41,52 +55,58 @@ const checkoutOrder = async (req, res) => {
     const rentalDays = Number(process.env.RENTAL_DAYS) || 14;
 
     const orderItems = [];
-    const booksToUpdate = [];
     let totalRentalFee = 0;
 
-    // Validate stock and calculate fees for every item before mutating inventory
+    // Atomically reserve available copies per item to avoid race conditions
     for (const rawItem of sourceItems) {
       const bookId = rawItem.book || rawItem.bookId;
       const quantity = Number(rawItem.quantity);
 
       if (!bookId || !mongoose.Types.ObjectId.isValid(bookId)) {
+        await rollbackStock(decrementedItems);
         return res.status(400).json({ message: 'Invalid book ID in checkout items' });
       }
 
       if (!Number.isInteger(quantity) || quantity < 1) {
+        await rollbackStock(decrementedItems);
         return res.status(400).json({ message: 'Item quantity must be at least 1' });
       }
 
-      const book = await Book.findById(bookId);
-      if (!book) {
-        return res.status(404).json({ message: `Book not found for ID ${bookId}` });
-      }
+      const reservedBook = await Book.findOneAndUpdate(
+        { _id: bookId, availableCopies: { $gte: quantity } },
+        { $inc: { availableCopies: -quantity } },
+        { new: true }
+      );
 
-      if (book.availableCopies < quantity) {
+      if (!reservedBook) {
+        const existingBook = await Book.findById(bookId).select('title availableCopies');
+        await rollbackStock(decrementedItems);
+
+        if (!existingBook) {
+          return res.status(404).json({ message: `Book not found for ID ${bookId}` });
+        }
+
         return res.status(400).json({
-          message: `Insufficient available copies for "${book.title}". Requested: ${quantity}, Available: ${book.availableCopies}`,
+          message: `Insufficient available copies for "${existingBook.title}". Requested: ${quantity}, Available: ${existingBook.availableCopies}`,
         });
       }
 
-      const format = rawItem.format || book.format;
+      decrementedItems.push({ bookId: reservedBook._id, quantity });
+
+      const format = rawItem.format || reservedBook.format;
       const feePerBook =
-        book.rentalFee !== null && book.rentalFee !== undefined
-          ? Number(book.rentalFee)
+        reservedBook.rentalFee !== null && reservedBook.rentalFee !== undefined
+          ? Number(reservedBook.rentalFee)
           : defaultFee;
 
       totalRentalFee += feePerBook * quantity;
 
       orderItems.push({
-        book: book._id,
-        title: book.title,
+        book: reservedBook._id,
+        title: reservedBook.title,
         format,
         quantity,
         feePerBook,
-      });
-
-      booksToUpdate.push({
-        bookDoc: book,
-        quantity,
       });
     }
 
@@ -103,13 +123,7 @@ const checkoutOrder = async (req, res) => {
       status: 'Confirmed',
     });
 
-    // Decrement available copies for each rented book
-    for (const entry of booksToUpdate) {
-      entry.bookDoc.availableCopies = Math.max(entry.bookDoc.availableCopies - entry.quantity, 0);
-      await entry.bookDoc.save();
-    }
-
-    // Clear user's cart after successful checkout
+    // Clear user's cart after successful order creation
     if (cart) {
       cart.items = [];
       await cart.save();
@@ -134,6 +148,7 @@ const checkoutOrder = async (req, res) => {
       emailStatus,
     });
   } catch (error) {
+    await rollbackStock(decrementedItems);
     console.error('Checkout error:', error.message);
     return res.status(500).json({ message: 'Failed to complete checkout' });
   }

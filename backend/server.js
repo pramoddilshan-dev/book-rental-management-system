@@ -10,10 +10,25 @@ const orderRoutes = require('./routes/orderRoutes');
 
 const app = express();
 
-// Core middleware for cross-origin requests and JSON/URL-encoded payloads
-app.use(cors());
-app.use(express.json());
-app.use(express.urlencoded({ extended: true }));
+// Restrict origins when CLIENT_ORIGIN is explicitly configured; allow dev clients otherwise
+const allowedOrigins = process.env.CLIENT_ORIGIN
+  ? process.env.CLIENT_ORIGIN.split(',').map((origin) => origin.trim())
+  : null;
+
+app.use(
+  cors({
+    origin: (origin, callback) => {
+      if (!origin || !allowedOrigins || allowedOrigins.includes(origin)) {
+        return callback(null, true);
+      }
+      return callback(new Error('Not allowed by CORS'));
+    },
+  })
+);
+
+// Cap request payload size to reduce abuse risk
+app.use(express.json({ limit: '1mb' }));
+app.use(express.urlencoded({ extended: true, limit: '1mb' }));
 
 // Health check endpoint verifying both API availability and GridFS bucket access
 app.get('/api/health', (req, res) => {
